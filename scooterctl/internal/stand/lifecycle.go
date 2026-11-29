@@ -15,6 +15,9 @@ func (m *Manager) Stop(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err = m.Runtime.Drain(ctx, state, m.Streams.Out); err != nil {
+		return err
+	}
 	if err = m.Runtime.Stop(ctx, state); err != nil {
 		return err
 	}

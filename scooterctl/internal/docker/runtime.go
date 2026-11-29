@@ -17,6 +17,7 @@ import (
 	"github.com/docker/docker/api/types/volume"
 	"github.com/docker/docker/errdefs"
 	"github.com/docker/go-connections/nat"
+	"github.com/f0rmul11/fault-tolerance-scooter/scooterctl/internal/iostreams"
 	"github.com/f0rmul11/fault-tolerance-scooter/scooterctl/internal/project"
 )
 
@@ -218,6 +219,50 @@ func (e *Engine) Kubeconfig(ctx context.Context, s *project.State) ([]byte, erro
 		case <-ticker.C:
 		}
 	}
+}
+
+func (e *Engine) Drain(ctx context.Context, state *project.State, out io.Writer) error {
+	cmd := []string{
+		"kubectl",
+		"drain",
+		ContainerName(state),
+		"--ignore-daemonsets",
+		"--delete-emptydir-data",
+	}
+
+	out = iostreams.NewSafeWriter(out)
+	lo := iostreams.NewLineWriter(out)
+	le := iostreams.NewLineWriter(out)
+	defer func() {
+		_ = lo.Flush()
+		_ = le.Flush()
+	}()
+
+	return e.Exec(ctx, state, cmd, nil,
+		iostreams.NewPrefixWriter(lo, "drain[1]: "),
+		iostreams.NewPrefixWriter(le, "drain[2]: "),
+	)
+}
+
+func (e *Engine) Uncordon(ctx context.Context, state *project.State, out io.Writer) error {
+	cmd := []string{
+		"kubectl",
+		"uncordon",
+		ContainerName(state),
+	}
+
+	out = iostreams.NewSafeWriter(out)
+	lo := iostreams.NewLineWriter(out)
+	le := iostreams.NewLineWriter(out)
+	defer func() {
+		_ = lo.Flush()
+		_ = le.Flush()
+	}()
+
+	return e.Exec(ctx, state, cmd, nil,
+		iostreams.NewPrefixWriter(lo, "uncordon[1]: "),
+		iostreams.NewPrefixWriter(le, "uncordon[2]: "),
+	)
 }
 
 func (e *Engine) Stop(ctx context.Context, s *project.State) error {

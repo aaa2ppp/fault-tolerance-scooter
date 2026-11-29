@@ -64,6 +64,9 @@ func (m *Manager) Up(ctx context.Context, services []config.Service) (err error)
 	if err = client.WaitNode(ctx); err != nil {
 		return err
 	}
+	if err = m.Runtime.Uncordon(ctx, state, m.Streams.Out); err != nil {
+		return err
+	}
 	if err = m.build(ctx, state, services); err != nil {
 		return err
 	}

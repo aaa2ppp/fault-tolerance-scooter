@@ -28,6 +28,8 @@ type Runtime interface {
 	Destroy(context.Context, *project.State) error
 	Exec(context.Context, *project.State, []string, io.Reader, io.Writer, io.Writer) error
 	Logs(context.Context, *project.State, io.Writer) error
+	Drain(context.Context, *project.State, io.Writer) error
+	Uncordon(context.Context, *project.State, io.Writer) error
 }
 
 // Interface is consumed by commands; implementations never depend on Cobra.
