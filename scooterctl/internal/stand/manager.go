@@ -22,6 +22,7 @@ type Runtime interface {
 	Status(context.Context, *project.State) (project.RuntimeStatus, error)
 	Build(context.Context, string, config.Service, io.Writer) (string, error)
 	Import(context.Context, *project.State, string, io.Writer) error
+	ImageInspect(context.Context, string) (image.InspectResponse, error)
 	Pull(context.Context, string, io.Writer) (image.InspectResponse, error)
 	Stop(context.Context, *project.State) error
 	Destroy(context.Context, *project.State) error
@@ -44,6 +45,7 @@ type Interface interface {
 	Destroy(context.Context) error
 	Reset(context.Context) error
 	Kubectl(context.Context, []string) error
+	Preload(context.Context, bool) error
 }
 
 type Manager struct {

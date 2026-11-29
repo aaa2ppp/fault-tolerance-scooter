@@ -10,7 +10,6 @@ import (
 	"github.com/f0rmul11/fault-tolerance-scooter/scooterctl/internal/env"
 	"github.com/f0rmul11/fault-tolerance-scooter/scooterctl/internal/kube"
 	"github.com/f0rmul11/fault-tolerance-scooter/scooterctl/internal/project"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 func (m *Manager) Up(ctx context.Context, services []config.Service) (err error) {
@@ -115,8 +114,6 @@ func (m *Manager) build(ctx context.Context, state *project.State, services []co
 	return nil
 }
 
-var needPreload = env.OnEnv("PRELOAD", true)
-
 func (m *Manager) deploy(
 	ctx context.Context,
 	state *project.State,
@@ -127,39 +124,21 @@ func (m *Manager) deploy(
 		return err
 	}
 
-	var preload []*unstructured.Unstructured
-
-	envoy, err := kube.RenderEnvoy(m.Config)
-	if err != nil {
+	fmt.Fprintln(m.Streams.Out, "Импорт образов")
+	if err := m.importImages(ctx, state, services); err != nil {
 		return err
-	}
-	preload = append(preload, envoy...)
-
-	var resources kube.DependencyResources
-	needsDependencies := kube.NeedsDependencies(services)
-	if needsDependencies {
-		var err error
-		resources, err = kube.RenderDependencies(m.Config.Root)
-		if err != nil {
-			return err
-		}
-		preload = append(preload, resources.Infrastructure...)
-		preload = append(preload, resources.Migrations...)
-	}
-
-	if needPreload {
-		fmt.Fprintln(m.Streams.Out, "Предзагрузка образов зависимостей")
-		if err := m.preload(ctx, state, kube.Images(preload)); err != nil {
-			return err
-		}
 	}
 
 	fmt.Fprintln(m.Streams.Out, "Запуск Envoy")
-	if err := m.deployEnvoy(ctx, envoy, client); err != nil {
+	if err := m.deployEnvoy(ctx, client); err != nil {
 		return err
 	}
 
-	if needsDependencies {
+	if kube.NeedsDependencies(services) {
+		resources, err := kube.RenderDependencies(m.Config.Root)
+		if err != nil {
+			return err
+		}
 		fmt.Fprintln(m.Streams.Out, "Запуск PostgreSQL, Kafka и отдельного config-etcd")
 		if err := m.deployDependencies(ctx, state, resources, client); err != nil {
 			return err
@@ -169,7 +148,8 @@ func (m *Manager) deploy(
 			return err
 		}
 	}
-	fmt.Fprintln(m.Streams.Out, "Деплой сервисов")
+
+	fmt.Fprintln(m.Streams.Out, "Запуск сервисов")
 	if err := m.deployServices(ctx, state, services, client); err != nil {
 		return err
 	}
@@ -190,11 +170,43 @@ func (m *Manager) validateManifests(state *project.State, services []config.Serv
 	return nil
 }
 
+var needPreload = env.OnEnv("PRELOAD", true)
+
+func (m *Manager) importImages(
+	ctx context.Context,
+	state *project.State,
+	services []config.Service,
+) error {
+	var images []string
+
+	if needPreload {
+		infra, err := m.getInfraImages()
+		if err != nil {
+			return err
+		}
+		if err := m.pullImages(ctx, infra); err != nil {
+			return err
+		}
+		images = append(images, infra...)
+	}
+
+	for _, service := range services {
+		images = append(images, state.Images[service.Name])
+	}
+	if err := m.importToKube(ctx, state, images); err != nil {
+		return err
+	}
+	return nil
+}
+
 func (m *Manager) deployEnvoy(
 	ctx context.Context,
-	envoy []*unstructured.Unstructured,
 	client *kube.Client,
 ) error {
+	envoy, err := kube.RenderEnvoy(m.Config)
+	if err != nil {
+		return err
+	}
 	if err := client.Apply(ctx, envoy, m.Streams.Out); err != nil {
 		return err
 	}
@@ -294,9 +306,6 @@ func (m *Manager) deployServices(
 	for _, service := range services {
 		image := state.Images[service.Name]
 		fmt.Fprintf(m.Streams.Out, "Deploying %s (%s)\n", service.Name, image)
-		if err := m.Runtime.Import(ctx, state, image, m.Streams.Out); err != nil {
-			return err
-		}
 		objects, err := kube.Render(m.Config.Root, service, image)
 		if err != nil {
 			return err

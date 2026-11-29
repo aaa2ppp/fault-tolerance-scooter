@@ -255,6 +255,10 @@ func demultiplex(ctx context.Context, reader io.ReadCloser, out, errOut io.Write
 	return err
 }
 
+func (e *Engine) ImageInspect(ctx context.Context, ref string) (image.InspectResponse, error) {
+	return e.client.ImageInspect(ctx, ref)
+}
+
 func (e *Engine) Pull(ctx context.Context, ref string, out io.Writer) (image.InspectResponse, error) {
 	info, err := e.client.ImageInspect(ctx, ref)
 	if err != nil && !errdefs.IsNotFound(err) {

@@ -52,6 +52,7 @@ type Config struct {
 	APIVersion string    `json:"apiVersion"`
 	Name       string    `json:"name"`
 	Runtime    Runtime   `json:"runtime"`
+	Infra      []string  `json:"infra"`
 	Services   []Service `json:"services"`
 	Root       string    `json:"-"`
 }

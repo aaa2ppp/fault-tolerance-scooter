@@ -15,6 +15,7 @@ import (
 	"github.com/f0rmul11/fault-tolerance-scooter/scooterctl/pkg/cmd/kubectl"
 	"github.com/f0rmul11/fault-tolerance-scooter/scooterctl/pkg/cmd/load"
 	"github.com/f0rmul11/fault-tolerance-scooter/scooterctl/pkg/cmd/logs"
+	"github.com/f0rmul11/fault-tolerance-scooter/scooterctl/pkg/cmd/preload"
 	"github.com/f0rmul11/fault-tolerance-scooter/scooterctl/pkg/cmd/reset"
 	"github.com/f0rmul11/fault-tolerance-scooter/scooterctl/pkg/cmd/status"
 	"github.com/f0rmul11/fault-tolerance-scooter/scooterctl/pkg/cmd/stop"
@@ -65,5 +66,6 @@ func NewScooterctlCommand(f util.Factory, streams iostreams.IOStreams, version s
 	command.AddCommand(logs.NewCmdLogs(f, streams))
 	command.AddCommand(kubectl.NewCmdKubectl(f, streams))
 	command.AddCommand(kubectl.NewCmdValkey(f, streams))
+	command.AddCommand(preload.NewCmdPreload(f, streams))
 	return command
 }
