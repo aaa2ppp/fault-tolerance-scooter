@@ -16,6 +16,7 @@ import (
 	"github.com/docker/docker/api/types/network"
 	"github.com/docker/docker/api/types/volume"
 	"github.com/docker/docker/errdefs"
+	"github.com/docker/docker/pkg/stdcopy"
 	"github.com/docker/go-connections/nat"
 	"github.com/f0rmul11/fault-tolerance-scooter/scooterctl/internal/iostreams"
 	"github.com/f0rmul11/fault-tolerance-scooter/scooterctl/internal/project"
@@ -333,6 +334,20 @@ func (e *Engine) Logs(ctx context.Context, s *project.State, out io.Writer) erro
 	}
 	defer reader.Close()
 	return demultiplex(ctx, reader, out, out)
+}
+
+func demultiplex(ctx context.Context, reader io.ReadCloser, out, errOut io.Writer) error {
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-ctx.Done():
+			reader.Close()
+		case <-done:
+		}
+	}()
+	_, err := stdcopy.StdCopy(out, errOut, reader)
+	return err
 }
 
 func publishedPorts(s *project.State) nat.PortMap {

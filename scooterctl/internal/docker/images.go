@@ -167,8 +167,8 @@ func (e *Engine) Import(ctx context.Context, s *project.State, imageName string,
 	}()
 
 	return e.Exec(ctx, s, cmd, saveStream,
-		iostreams.NewPrefixWriter(lo, "ctr[1]: "),
-		iostreams.NewPrefixWriter(le, "ctr[2]: "),
+		iostreams.NewPrefixWriter(lo, "import[1]: "),
+		iostreams.NewPrefixWriter(le, "import[2]: "),
 	)
 }
 
@@ -239,20 +239,6 @@ func (e *Engine) Exec(
 		return fmt.Errorf("%s exited with code %d", args[0], status.ExitCode)
 	}
 	return nil
-}
-
-func demultiplex(ctx context.Context, reader io.ReadCloser, out, errOut io.Writer) error {
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		select {
-		case <-ctx.Done():
-			reader.Close()
-		case <-done:
-		}
-	}()
-	_, err := stdcopy.StdCopy(out, errOut, reader)
-	return err
 }
 
 func (e *Engine) ImageInspect(ctx context.Context, ref string) (image.InspectResponse, error) {
