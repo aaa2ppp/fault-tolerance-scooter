@@ -1,12 +1,12 @@
 go 1.26.1
 
 use (
-	./services/api-gateway
-	./services/profile
-	./services/scooter
-	./services/rental
-	./services/pricing
 	./scooterctl
+	./services/api-gateway
+	./services/pricing
+	./services/profile
+	./services/rental
+	./services/scooter
 )
 
 // Clay requires the post-split root genproto module.
