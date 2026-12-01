@@ -1,12 +1,5 @@
 runtime:
-  image: rancher/k3s:v1.35.2-k3s1
-
-infra:
-  - rancher/local-path-provisioner:v0.0.34
-  - rancher/mirrored-coredns-coredns:1.14.1
-  - rancher/mirrored-library-busybox:1.37.0
-  # - rancher/mirrored-metrics-server:v0.8.1
-  - rancher/mirrored-pause:3.6
+  image: local/k3s-airgap:v1.35.2-k3s1
 
 services:
   - api-gateway
