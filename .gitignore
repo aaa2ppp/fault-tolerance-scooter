@@ -14,3 +14,13 @@ docs/reference/hotel-AGENTS.md
 **/tmp/
 *~
 .vscode/
+
+go.work
+go.work.sum
+
+k3s-images/
+
+**/bak/
+**/bak[0-9]/
+*.bak
+*.bak[0-9]

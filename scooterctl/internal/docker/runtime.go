@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"reflect"
 	"strconv"
 	"time"
@@ -156,6 +157,18 @@ func (e *Engine) Ensure(ctx context.Context, s *project.State, out io.Writer) er
 	for p := range ports {
 		exposed[p] = struct{}{}
 	}
+	mounts := []mount.Mount{{
+		Type:   mount.TypeVolume,
+		Source: volumeName(s),
+		Target: "/var/lib/rancher/k3s",
+	}}
+	if images := os.Getenv("K3S_IMAGES"); images != "" {
+		mounts = append(mounts, mount.Mount{
+			Type:   mount.TypeBind,
+			Source: images,
+			Target: "/var/lib/rancher/k3s/agent/images",
+		})
+	}
 	created, err := e.client.ContainerCreate(ctx, &container.Config{
 		Image:        s.Runtime.Image,
 		Hostname:     ContainerName(s),
@@ -182,11 +195,7 @@ func (e *Engine) Ensure(ctx context.Context, s *project.State, out io.Writer) er
 			"/run":     "",
 			"/var/run": "",
 		},
-		Mounts: []mount.Mount{{
-			Type:   mount.TypeVolume,
-			Source: volumeName(s),
-			Target: "/var/lib/rancher/k3s",
-		}},
+		Mounts: mounts,
 	}, nil, nil, ContainerName(s))
 	if err != nil {
 		return err

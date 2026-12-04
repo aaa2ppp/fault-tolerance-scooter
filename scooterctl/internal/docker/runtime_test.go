@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/client"
 	"github.com/docker/go-connections/nat"
 	"github.com/f0rmul11/fault-tolerance-scooter/scooterctl/internal/config"
@@ -132,6 +133,7 @@ func TestServicePortUpdatePreservesVolumeAndOwner(t *testing.T) {
 						HostConfig struct {
 							PortBindings nat.PortMap
 							Mounts       []struct {
+								Type   mount.Type
 								Source string
 								Target string
 							}
@@ -147,7 +149,14 @@ func TestServicePortUpdatePreservesVolumeAndOwner(t *testing.T) {
 					if len(binding) != 1 || binding[0].HostPort != "19091" {
 						t.Error("new service port missing")
 					}
-					if len(body.HostConfig.Mounts) != 1 || body.HostConfig.Mounts[0].Source != "test-k3s-data" {
+					var dataVolumeExists bool
+					for _, m := range body.HostConfig.Mounts {
+						if m.Type == mount.TypeVolume && m.Source == "test-k3s-data" {
+							dataVolumeExists = true
+							break
+						}
+					}
+					if !dataVolumeExists {
 						t.Error("existing data volume not reused")
 					}
 					created.Add(1)

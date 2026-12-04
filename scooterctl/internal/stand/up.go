@@ -3,13 +3,13 @@ package stand
 import (
 	"context"
 	"fmt"
-	"log"
 	"time"
 
 	"github.com/f0rmul11/fault-tolerance-scooter/scooterctl/internal/config"
 	"github.com/f0rmul11/fault-tolerance-scooter/scooterctl/internal/env"
 	"github.com/f0rmul11/fault-tolerance-scooter/scooterctl/internal/kube"
 	"github.com/f0rmul11/fault-tolerance-scooter/scooterctl/internal/project"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 func (m *Manager) Up(ctx context.Context, services []config.Service) (err error) {
@@ -117,99 +117,116 @@ func (m *Manager) build(ctx context.Context, state *project.State, services []co
 	return nil
 }
 
-func (m *Manager) deploy(
-	ctx context.Context,
-	state *project.State,
-	services []config.Service,
-	client *kube.Client,
-) error {
-	if err := m.validateManifests(state, services); err != nil {
-		return err
-	}
+type renderedService struct {
+	cfg     config.Service
+	image   string
+	objects []*unstructured.Unstructured
+}
 
-	fmt.Fprintln(m.Streams.Out, "Импорт образов")
-	if err := m.importImages(ctx, state, services); err != nil {
-		return err
-	}
+type deployment struct {
+	envoy    []*unstructured.Unstructured
+	deps     kube.DependencyResources
+	services []renderedService
+	hasDeps  bool
+}
 
-	fmt.Fprintln(m.Streams.Out, "Запуск Envoy")
-	if err := m.deployEnvoy(ctx, client); err != nil {
-		return err
+func (m *Manager) plan(state *project.State, services []config.Service) (*deployment, error) {
+	envoy, err := kube.RenderEnvoy(m.Config)
+	if err != nil {
+		return nil, err
+	}
+	d := &deployment{envoy: envoy}
+
+	for _, svc := range services {
+		image := state.Images[svc.Name]
+		if image == "" {
+			return nil, fmt.Errorf("%s has no built image; run scooterctl build %s", svc.Name, svc.Name)
+		}
+		objects, err := kube.Render(m.Config.Root, svc, image)
+		if err != nil {
+			return nil, err
+		}
+		d.services = append(d.services, renderedService{cfg: svc, image: image, objects: objects})
 	}
 
 	if kube.NeedsDependencies(services) {
-		resources, err := kube.RenderDependencies(m.Config.Root)
+		deps, err := kube.RenderDependencies(m.Config.Root)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		fmt.Fprintln(m.Streams.Out, "Запуск PostgreSQL, Kafka и отдельного config-etcd")
-		if err := m.deployDependencies(ctx, state, resources, client); err != nil {
-			return err
-		}
-		fmt.Fprintln(m.Streams.Out, "Применение миграций и учебных данных")
-		if err := m.applyMigrations(ctx, resources, client); err != nil {
-			return err
-		}
+		d.deps = deps
+		d.hasDeps = true
 	}
 
-	fmt.Fprintln(m.Streams.Out, "Запуск сервисов")
-	if err := m.deployServices(ctx, state, services, client); err != nil {
-		return err
-	}
-	return nil
+	return d, nil
 }
 
-// Validate/render all selected manifests before mutating Kubernetes resources.
-func (m *Manager) validateManifests(state *project.State, services []config.Service) error {
-	for _, service := range services {
-		image := state.Images[service.Name]
-		if image == "" {
-			return fmt.Errorf("%s has no built image; run scooterctl build %s", service.Name, service.Name)
+func (m *Manager) deploy(ctx context.Context, state *project.State, services []config.Service, client *kube.Client) error {
+	d, err := m.plan(state, services)
+	if err != nil {
+		return err
+	}
+
+	if err := m.importImages(ctx, state, d); err != nil {
+		return err
+	}
+
+	if err := m.applyEnvoy(ctx, d.envoy, client); err != nil {
+		return err
+	}
+
+	if d.hasDeps {
+		if err := m.applyDependencies(ctx, d.deps.Infrastructure, client); err != nil {
+			return err
 		}
-		if _, err := kube.Render(m.Config.Root, service, image); err != nil {
+		if err := m.applyMigrations(ctx, d.deps.Migrations, d.deps.JobName, client); err != nil {
+			return err
+		}
+		if err := m.initValkey(ctx, state, client); err != nil {
 			return err
 		}
 	}
-	return nil
+
+	return m.applyServices(ctx, d.services, client)
 }
 
 var needPreload = env.OnEnv("PRELOAD", true)
 
-func (m *Manager) importImages(
-	ctx context.Context,
-	state *project.State,
-	services []config.Service,
-) error {
+func (m *Manager) importImages(ctx context.Context, state *project.State, d *deployment) error {
 	var images []string
 
 	if needPreload {
-		infra, err := m.getInfraImages()
-		if err != nil {
+		images = append(images, m.Config.Infra...)
+		images = append(images, kube.Images(d.envoy)...)
+		images = append(images, kube.Images(d.deps.Infrastructure)...)
+		images = append(images, kube.Images(d.deps.Migrations)...)
+
+		if err := m.pullImages(ctx, images); err != nil {
 			return err
 		}
-		if err := m.pullImages(ctx, infra); err != nil {
-			return err
-		}
-		images = append(images, infra...)
 	}
 
-	for _, service := range services {
-		images = append(images, state.Images[service.Name])
+	for _, s := range d.services {
+		images = append(images, s.image)
 	}
-	if err := m.importToKube(ctx, state, images); err != nil {
-		return err
+
+	return m.importToKube(ctx, state, images)
+}
+
+func (m *Manager) pullImages(ctx context.Context, images []string) error {
+	for _, ref := range images {
+		if _, err := m.Runtime.Pull(ctx, ref, m.Streams.Out); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-func (m *Manager) deployEnvoy(
+func (m *Manager) applyEnvoy(
 	ctx context.Context,
+	envoy []*unstructured.Unstructured,
 	client *kube.Client,
 ) error {
-	envoy, err := kube.RenderEnvoy(m.Config)
-	if err != nil {
-		return err
-	}
 	if err := client.Apply(ctx, envoy, m.Streams.Out); err != nil {
 		return err
 	}
@@ -222,29 +239,13 @@ func (m *Manager) deployEnvoy(
 	return nil
 }
 
-func (m *Manager) ensureValkeyInitialized(
+func (m *Manager) initValkey(
 	ctx context.Context,
 	state *project.State,
 	client *kube.Client,
 ) error {
 	if err := client.WaitValkeyRunning(ctx); err != nil {
 		return err
-	}
-	checkExec := []string{"kubectl", "-n", "scooterflow", "exec", "valkey-0", "--", "sh", "-c", "true"}
-	for i := 0; ; i++ {
-		err := m.Runtime.Exec(ctx, state, checkExec, nil, m.Streams.Out, m.Streams.ErrOut)
-		if err == nil {
-			break
-		}
-		if env.Debug {
-			log.Printf("wait valkey-0 (%d): %v", i, err)
-		}
-		tm := time.NewTimer(10 * time.Second)
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-tm.C:
-		}
 	}
 	bootstrap := []string{"kubectl", "-n", "scooterflow", "exec", "valkey-0", "--", "sh", "-ec", kube.BootstrapValkey}
 	if err := m.Runtime.Exec(ctx, state, bootstrap, nil, m.Streams.Out, m.Streams.ErrOut); err != nil {
@@ -256,13 +257,12 @@ func (m *Manager) ensureValkeyInitialized(
 	return nil
 }
 
-func (m *Manager) deployDependencies(
+func (m *Manager) applyDependencies(
 	ctx context.Context,
-	state *project.State,
-	resources kube.DependencyResources,
+	deps []*unstructured.Unstructured,
 	client *kube.Client,
 ) error {
-	if err := client.Apply(ctx, resources.Infrastructure, m.Streams.Out); err != nil {
+	if err := client.Apply(ctx, deps, m.Streams.Out); err != nil {
 		return err
 	}
 
@@ -278,49 +278,41 @@ func (m *Manager) deployDependencies(
 		return err
 	}
 
-	if err := m.ensureValkeyInitialized(ctx, state, client); err != nil {
-		return err
-	}
 	return nil
 }
 
 func (m *Manager) applyMigrations(
 	ctx context.Context,
-	resources kube.DependencyResources,
+	migrations []*unstructured.Unstructured,
+	jobName string,
 	client *kube.Client,
 ) error {
-	if err := client.Apply(ctx, resources.Migrations, m.Streams.Out); err != nil {
+	if err := client.Apply(ctx, migrations, m.Streams.Out); err != nil {
 		return err
 	}
 	start := time.Now()
-	if err := client.WaitJob(ctx, "scooterflow", resources.JobName); err != nil {
+	if err := client.WaitJob(ctx, "scooterflow", jobName); err != nil {
 		return err
 	}
-	fmt.Fprintf(m.Streams.Out, "job/%s done in %v\n", resources.JobName, time.Since(start).Round(time.Second))
+	fmt.Fprintf(m.Streams.Out, "job/%s done in %v\n", jobName, time.Since(start).Round(time.Second))
 	return nil
 }
 
-func (m *Manager) deployServices(
+func (m *Manager) applyServices(
 	ctx context.Context,
-	state *project.State,
-	services []config.Service,
+	services []renderedService,
 	client *kube.Client,
 ) error {
 	for _, service := range services {
-		image := state.Images[service.Name]
-		fmt.Fprintf(m.Streams.Out, "Deploying %s (%s)\n", service.Name, image)
-		objects, err := kube.Render(m.Config.Root, service, image)
-		if err != nil {
-			return err
-		}
-		if err = client.Apply(ctx, objects, m.Streams.Out); err != nil {
+		fmt.Fprintf(m.Streams.Out, "Deploying %s (%s)\n", service.cfg.Name, service.image)
+		if err := client.Apply(ctx, service.objects, m.Streams.Out); err != nil {
 			return err
 		}
 		start := time.Now()
-		if err = client.WaitDeployment(ctx, service); err != nil {
+		if err := client.WaitDeployment(ctx, service.cfg); err != nil {
 			return err
 		}
-		fmt.Fprintf(m.Streams.Out, "deployment/%s ready after %v\n", service.Deployment, time.Since(start).Round(time.Second))
+		fmt.Fprintf(m.Streams.Out, "deployment/%s ready after %v\n", service.cfg.Deployment, time.Since(start).Round(time.Second))
 	}
 	return nil
 }

@@ -1,5 +1,5 @@
 runtime:
-  image: local/k3s-airgap:v1.35.2-k3s1
+  image: rancher/k3s:v1.35.2-k3s1
 
 services:
   - api-gateway
